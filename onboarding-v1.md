@@ -74,7 +74,7 @@ one having already updated the roster:
 |---|---|---|---|
 | 0 | `token_health_check.py` | — | Pre-flight: confirms every OAuth token can still refresh. If any token is dead, the whole run aborts before touching anything (nothing worse than a partial run against half-working credentials). |
 | 1 | `process_clan_cleanup.py` | [`process_clan_cleanup.md`](directives/process_clan_cleanup.md) | Reads the **Associates** tab of **SEAL Clan Life**. Routes departing/reclassified members out: evictions (GameOver/Ex-Communicado, Ex-Associate) move the row to the **Clan Life AAD** sheet and pull the person out of Google Groups + Slack — GameOver/Ex-Communicado additionally sends the student a one-time removal-notice email (as of 2026-08-11) explaining why and that they may reapply in six months; Affiliate moves the row within Clan Life; **Alumni** (a specific grade-column status) does a full access teardown (all groups) plus a one-time Discord-invite email. Also runs a **Sandbox swap** — a grade-driven, read-only Google Group membership toggle (in/out of the sandbox group) that never touches the sheet rows. Runs first because later stages assume departures have already been removed. |
-| 2 | `process_applicants.py` | [`process_applicants.md`](directives/process_applicants.md) | Reads new rows in the **SEAL Applicants** sheet's "Current Applicants" tab, classifies each Approved/Rejected based on a status column, files them into the right tab, adds approved applicants to the onboarding Google Group, and sends the approval/rejection email (tracked so it's never sent twice). The field-of-interest/waitlist/referral system (2026-08-10) is present in code but disabled as of 2026-08-31 — see §3a below. §3b covers the 2026-08-24 stuck-applicant fix and reprocessing gate, which still applies. Supports `--dry-run`. |
+| 2 | `process_applicants.py` | [`process_applicants.md`](directives/process_applicants.md) | Reads new rows in the **SEAL Applicants** sheet's "Current Applicants" tab, classifies each Approved/Rejected based on a status column, files them into the right tab, adds approved applicants to the onboarding Google Group, and sends the approval/rejection email (tracked so it's never sent twice). The field-of-interest/waitlist/referral system (2026-08-10) is present in code but disabled as of 2026-08-31 — see §3a below. §3b covers the 2026-08-24 stuck-applicant fix and reprocessing gate, which still applies. As of 2026-12-14 a resubmission from the same email within 90 days is a duplicate (one status, one email); "Previously Applied" rejections send no email; column O on Current Applicants holds a dated email log instead of "Y" — see §3c. Supports `--dry-run`. |
 | 3 | `process_challenge.py` | [`process_challenge.md`](directives/process_challenge.md) | Watches the **SEAL Applicant Challenge** sheet for applicants who've hit "stage 3" (finished Step 1 of onboarding). Promotes them into the **Associates** tab of Clan Life, adds them to the active Google Group, and gets them into the Slack workspace (invite if new, reactivate if returning). Runs after cleanup so a promoted student is never mistaken for someone who already left. |
 | 4 | `process_slack_audit.py` | [`process_slack_audit.md`](directives/process_slack_audit.md) | Compares every current Associate against the Slack workspace member list and fixes any drift (missing → invite, deactivated → reactivate). Deliberately runs **last** among the first four — it trusts the Associates tab completely, so anyone who should have already been evicted needs to be gone from Associates *before* this runs, or it will incorrectly restore their Slack access. |
 | 5 | `process_onboarding_cleanup.py` | [`process_onboarding_cleanup.md`](directives/process_onboarding_cleanup.md) | Removes departed members from the `onboarding@maxalton.com` Google Group (the one applicants get added to before they're full members), by cross-referencing the AAD sheet's departure tabs against current Associates so returning members are never wrongly removed. Also does routine housekeeping: deletes stale (>7-day, no check-in) rows from the Applicant Challenge sheet. |
@@ -187,6 +187,51 @@ as designed. Diagnosed and fixed same-day:
 - **`process_applicants.py` now supports `--dry-run`** — full classification and logging with
   zero sheet writes, group changes, or emails — used to safely preview the backlog-sized first
   run before it went live.
+
+### 3c. Duplicate submissions and the column-O email log (2026-12-14)
+
+Requested for the Onboarding 2.0 test run (2026-12-18, YBR milestone 2.4); built by Harris,
+checked by Professor Alex. Before this, the script only recognised a row as "already done"
+if the same email **and** the same submission timestamp were already filed, so anyone who
+submitted the form twice was classified twice and emailed twice. Now:
+
+- **Same email within 90 days = duplicate.** Emails are compared trimmed and
+  case-insensitive; names are never used (different students share names, and students are
+  told to apply with their uw.edu address). The 90 days count from the person's **earliest**
+  submission, not the latest, so resubmitting every 80 days can't keep someone blocked
+  forever. The first submission after the 90 days is a fresh application.
+- **A duplicate is never filed, grouped or emailed.** Instead its column O on Current
+  Applicants reads `Duplicate of 12/1/2026 submission - no email (<time>)`, which also stops
+  the script looking at it again.
+- **A reviewer's decision on the newer row wins.** If its Status (column N) is anything
+  other than blank or "New Applicant" (e.g. "Process as New", "Previously Applied"), it is
+  classified from that status like any other row. If that leaves the person on both Approved
+  and Rejected, the cross-tab quality check lets that one submission's email through, but
+  only for the run that classified it.
+- **"Previously Applied" sends no email.** It is still filed under Rejected, but the person
+  already heard from us, so column O records `No email: Previously Applied (<time>)` instead.
+  Configured as `silent_rejection_keywords` in `config.yaml`.
+- **Column O on Current Applicants is now a dated log**, e.g. `Sent approval 2026-12-14
+  11:00`, instead of a bare "Y". Old "Y" rows still work exactly as before.
+- **Hard email kill switch:** `testing.disable_email_sending: true` in `config.yaml` stops
+  every send (even to the test override address). Rows are still filed, and their emails go
+  out on the first run after the switch is set back to `false`.
+- **A "Previously Applied" mark on a resubmission makes it a duplicate.** It isn't filed as a
+  second status, so the person's original application keeps its one status and its one
+  email.
+- **No double emails if the sheet write fails.** Each row is marked `Sending <time>` and read
+  back *before* its email goes out, then `Sent <time>` afterwards. If a run dies in between,
+  the row is never re-sent automatically; it's flagged in the Error Log for someone to check.
+  Before this, the same failure would email the person again on the next run.
+- **Live test 2026-12-14:** 21 test rows on the real sheet, 10 emails, all to Harris's own
+  address (confirmed received), with the hourly run paused for the 14 minutes it took; all test
+  rows removed afterwards. The three issues it found are fixed as described above.
+- **Tests:** `tests/test_process_applicants_duplicates.py` runs the real script against an
+  in-memory copy of the sheet with no network access and no real email (all `.invalid`
+  addresses). Before deploying, a guarded dry run against the live sheet attempted zero
+  writes, and a full simulation of the next live run on a snapshot of the real sheet
+  showed zero emails, zero group changes and zero cell writes: deploying is a no-op until a
+  new submission arrives.
 
 ## 4. The systems this touches
 
