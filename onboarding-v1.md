@@ -234,6 +234,31 @@ submitted the form twice was classified twice and emailed twice. Now:
   showed zero emails, zero group changes and zero cell writes: deploying is a no-op until a
   new submission arrives.
 
+### 3d. Student cleanup fixes and the access drift check (2026-12-14)
+
+An audit after recent SEAL Clan Life layout changes found the student cleanup (evictions to
+Ex-Communicado / Ex-Associate / Alumni and the access removal that goes with them) working for
+everyone it could see, with these gaps, now fixed:
+
+- **Row 13 was invisible.** Members now start at row 13 of Associates (rows 8–12 are template
+  rows), but every script read from row 14. A new setting, `clan_cleanup.associates_read_start_row: 13`,
+  is used for reading (eviction, sandbox swap, Slack audit, onboarding cleanup). New rows are
+  still written at row 14 or below.
+- **Onboarding cleanup skipped AAD rows 10–13**; it now reads from row 10.
+- **"Alumni" picked in column K did nothing**; it now works like "8. Alumni" in column M.
+- **A failed Slack removal check was only noted.** It is now retried next run and logged as an
+  error (`SLACK_DEACT_UNVERIFIED` / `SLACK_DEACT_FAILED`).
+- **`--dry-run` is now fully side-effect free** (it used to retry queued Slack removals).
+- **Accounts turned back on from outside the automation** (seen for three evicted students) are
+  now caught by `execution/audit_access_drift.py`: a read-only report of departed members who
+  still hold seal-active / sandbox / onboarding or an active Slack account. With `--email` it
+  goes only to `access_drift_audit.report_to` (harrisnakajima@gmail.com). It never changes access.
+
+Each run logs a `[FIX-1214]` line; `tests/verify_cleanup_deploy.py` (read-only) checks those
+flags plus the drift baseline saved at deploy. Offline tests: `tests/test_process_clan_cleanup.py`.
+Old drift (6 group, 14 Slack, 1 onboarding entry as of 2026-12-14) was left for a human
+decision, since it involves real accounts.
+
 ## 4. The systems this touches
 
 | System | Role |
