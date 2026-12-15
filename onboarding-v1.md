@@ -204,7 +204,8 @@ submitted the form twice was classified twice and emailed twice. Now:
   Applicants reads `Duplicate of 12/1/2026 submission - no email (<time>)`, which also stops
   the script looking at it again.
 - **A reviewer's decision on the newer row wins.** If its Status (column N) is anything
-  other than blank or "New Applicant" (e.g. "Process as New", "Previously Applied"), it is
+  other than blank, "New Applicant", or the hand-typed leftovers "N" and "New Member"
+  (e.g. "Process as New", "Previously Applied"), it is
   classified from that status like any other row. If that leaves the person on both Approved
   and Rejected, the cross-tab quality check lets that one submission's email through, but
   only for the run that classified it.
