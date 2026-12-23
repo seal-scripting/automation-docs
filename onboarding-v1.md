@@ -25,7 +25,7 @@ the full content into the `[ACTIVE]` tree — its `docs/onboarding-v1.md` is int
 just a short pointer stub to the `[MASTER]` copy (2026-07-28: real content used to live
 in both trees; now it's `[MASTER]`-only so there's one file to update, not two).
 
-_Last updated: 2026-08-31 (Run Log fix)._
+_Last updated: 2026-12-22 (Applicant Challenge cell repair, §3e)._
 
 ---
 
@@ -75,6 +75,7 @@ one having already updated the roster:
 | 0 | `token_health_check.py` | — | Pre-flight: confirms every OAuth token can still refresh. If any token is dead, the whole run aborts before touching anything (nothing worse than a partial run against half-working credentials). |
 | 1 | `process_clan_cleanup.py` | [`process_clan_cleanup.md`](directives/process_clan_cleanup.md) | Reads the **Associates** tab of **SEAL Clan Life**. Routes departing/reclassified members out: evictions (GameOver/Ex-Communicado, Ex-Associate) move the row to the **Clan Life AAD** sheet and pull the person out of Google Groups + Slack — GameOver/Ex-Communicado additionally sends the student a one-time removal-notice email (as of 2026-08-11) explaining why and that they may reapply in six months; Affiliate moves the row within Clan Life; **Alumni** (a specific grade-column status) does a full access teardown (all groups) plus a one-time Discord-invite email. Also runs a **Sandbox swap** — a grade-driven, read-only Google Group membership toggle (in/out of the sandbox group) that never touches the sheet rows. Runs first because later stages assume departures have already been removed. |
 | 2 | `process_applicants.py` | [`process_applicants.md`](directives/process_applicants.md) | Reads new rows in the **SEAL Applicants** sheet's "Current Applicants" tab, classifies each Approved/Rejected based on a status column, files them into the right tab, adds approved applicants to the onboarding Google Group, and sends the approval/rejection email (tracked so it's never sent twice). The field-of-interest/waitlist/referral system (2026-08-10) is present in code but disabled as of 2026-08-31 — see §3a below. §3b covers the 2026-08-24 stuck-applicant fix and reprocessing gate, which still applies. As of 2026-12-14 a resubmission from the same email within 90 days is a duplicate (one status, one email); "Previously Applied" rejections send no email; column O on Current Applicants holds a dated email log instead of "Y" — see §3c. Supports `--dry-run`. |
+| 2a | `repair_cells.py --live` | — (see §3e) | Puts back template cells on the **SEAL Applicant Challenge** Applicants tab that students broke by cutting, pasting or dragging: `#REF!` and wrong-row formulas, formula cells typed over or cleared, pasted formatting, removed dropdowns, and holes in conditional formatting. Never changes a value a student typed. Runs right before challenge so the stage-3 check reads repaired formulas. See §3e. |
 | 3 | `process_challenge.py` | [`process_challenge.md`](directives/process_challenge.md) | Watches the **SEAL Applicant Challenge** sheet for applicants who've hit "stage 3" (finished Step 1 of onboarding). Promotes them into the **Associates** tab of Clan Life, adds them to the active Google Group, and gets them into the Slack workspace (invite if new, reactivate if returning). Runs after cleanup so a promoted student is never mistaken for someone who already left. |
 | 4 | `process_slack_audit.py` | [`process_slack_audit.md`](directives/process_slack_audit.md) | Compares every current Associate against the Slack workspace member list and fixes any drift (missing → invite, deactivated → reactivate). Deliberately runs **last** among the first four — it trusts the Associates tab completely, so anyone who should have already been evicted needs to be gone from Associates *before* this runs, or it will incorrectly restore their Slack access. |
 | 5 | `process_onboarding_cleanup.py` | [`process_onboarding_cleanup.md`](directives/process_onboarding_cleanup.md) | Removes departed members from the `onboarding@maxalton.com` Google Group (the one applicants get added to before they're full members), by cross-referencing the AAD sheet's departure tabs against current Associates so returning members are never wrongly removed. Also does routine housekeeping: deletes stale (>7-day, no check-in) rows from the Applicant Challenge sheet. |
@@ -258,6 +259,42 @@ Each run logs a `[FIX-1214]` line; `tests/verify_cleanup_deploy.py` (read-only) 
 flags plus the drift baseline saved at deploy. Offline tests: `tests/test_process_clan_cleanup.py`.
 Old drift (6 group, 14 Slack, 1 onboarding entry as of 2026-12-14) was left for a human
 decision, since it involves real accounts.
+
+### 3e. Applicant Challenge cell repair (2026-12-22)
+
+The Applicant Challenge sheet is editable by every applicant. When someone cuts, pastes or
+drags a cell, the sheet's own formulas break: formulas that pointed at the overwritten cell
+become `#REF!`, formulas that pointed at the moved cell now read the wrong row, and the
+cell's formatting and dropdown move with it. On 2026-12-22 this had broken 61 cells in rows
+13–20 (one student got a false "check-in date blank" warning because of it). Python never
+caused this; it only writes values and deletes whole rows.
+
+`execution/repair_cells.py` fixes it every hour:
+
+- **What "correct" means.** For each column, what most rows do (formula, formatting,
+  dropdown). When too few rows exist to compare, it falls back to the stored example pattern,
+  `golden/applicant_challenge_applicants.json` (299 columns, no student data). If most rows
+  have moved away from the stored pattern, it follows the rows and logs a note.
+  Regenerate the pattern after a deliberate template change: `repair_cells.py --snapshot`.
+- **What it repairs.** Formula columns get their formula back (a typed-over or cleared formula
+  cell goes back to neutral). Every column gets its formatting and dropdown back. Holes in
+  conditional-format rules (left by pasting formatting) are filled.
+- **What it never does.** Write a value into a student input column. When a value was clearly
+  moved to the wrong row, it only reports it (log + Run Log) for a person to check.
+- **Safety.** Dry run by default; the hourly pipeline passes `--live`. Before writing it
+  re-reads the rows and skips any row whose handle, name or email changed since the scan.
+  It saves a backup of every cell and rule it changes to `.tmp/cell_repair/`
+  (`repair_cells.py --restore FILE --live` undoes a run), then re-reads and verifies.
+  More than 10 rows or 400 cells in one run → nothing written, an error is logged and the
+  hourly alert email goes out (a sign of something bigger than student edits).
+- **Settings.** `cell_repair` section of `config.yaml` (sheet, tab, first data row, identity
+  columns, limits).
+- **Tests.** `tests/test_repair_cells.py` (offline). `tests/live_repair_cells_suite.py` builds a
+  damaged copy of real rows in scratch rows 40–55 (sentinel `ZZREPAIRTEST`), repairs only there,
+  and restores the block afterwards; it passed 5 rounds on 2026-12-22 before the first real run.
+
+Not covered: header rows (e.g. HR3 `=len(#REF!)` is reported, not repaired), other tabs, and
+the separate "Added to SEAL Life always writes row 3" bug in `process_challenge.py`.
 
 ## 4. The systems this touches
 
