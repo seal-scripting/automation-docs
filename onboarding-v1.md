@@ -25,7 +25,7 @@ the full content into the `[ACTIVE]` tree — its `docs/onboarding-v1.md` is int
 just a short pointer stub to the `[MASTER]` copy (2026-07-28: real content used to live
 in both trees; now it's `[MASTER]`-only so there's one file to update, not two).
 
-_Last updated: 2026-12-22 (Applicant Challenge cell repair, §3e)._
+_Last updated: 2026-12-24 (Google Sheets rate-limit handling, §3f)._
 
 ---
 
@@ -293,8 +293,25 @@ caused this; it only writes values and deletes whole rows.
   damaged copy of real rows in scratch rows 40–55 (sentinel `ZZREPAIRTEST`), repairs only there,
   and restores the block afterwards; it passed 5 rounds on 2026-12-22 before the first real run.
 
+- **When Google rate-limits it.** See §3f: before anything is written, it skips to the next hour.
+
 Not covered: header rows (e.g. HR3 `=len(#REF!)` is reported, not repaired), other tabs, and
 the separate "Added to SEAL Life always writes row 3" bug in `process_challenge.py`.
+
+### 3f. Google Sheets rate limits (2026-12-24)
+
+Google allows 60 Sheets reads per minute per user account. One hourly run needs roughly 33,
+so the pipeline does not reach the limit alone; something else using the same account does
+(not identified yet). From April to December 2026 the limit was hit about 475 times. Nearly
+all cleared within the existing 75 seconds of retries; 8 did not, and that step failed.
+
+- **All scripts** (`execution/sheets_retry.py`): retries wait 5, 10, 20 and 40 seconds as
+  before. If Google still answers 429, up to two more 60-second waits follow (195 seconds in
+  all). The extra waits add at most 180 seconds to one script. Other errors get no extra wait.
+- **Cell repair only:** if it is still blocked and nothing has been written, it logs `SKIPPED`
+  and leaves the check to the next hourly run, with no alert email. The third skip in a row
+  is an error and does send the alert. A limit hit after a write is always an error.
+- **Tests.** `tests/test_rate_limit.py` (offline, fake clock).
 
 ## 4. The systems this touches
 
